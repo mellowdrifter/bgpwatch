@@ -1,3 +1,4 @@
 bgpwatch
 docs/*.md
 .agent/skills/*.md
+go.work*
