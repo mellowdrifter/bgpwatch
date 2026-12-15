@@ -1,4 +1,4 @@
 bgpwatch
-docs/*.md
-.agent/skills/*.md
+*.md
+!README.md
 go.work*
