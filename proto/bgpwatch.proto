@@ -93,6 +93,15 @@ message PeerStats {
   uint64 path_count = 18;
 }
 
+message AttrDedupStats {
+  uint64 total_paths = 1;
+  uint64 unique_attributes = 2;
+  double dedup_ratio = 3;
+  double savings_percent = 4;
+  uint64 stored_bytes = 5;
+  uint64 estimated_unshared_bytes = 6;
+}
+
 message SystemStatsResponse {
   uint64 total_app_ram_bytes = 1;
   uint64 heap_alloc_bytes = 2;
@@ -105,6 +114,8 @@ message SystemStatsResponse {
   uint64 pss_bytes = 9;
   uint64 rss_bytes = 10;
   uint64 heap_objects = 11;
+  AttrDedupStats ipv4_attr_dedup = 12;
+  AttrDedupStats ipv6_attr_dedup = 13;
 }
 
 
