@@ -2,6 +2,11 @@
 
 Goal: reduce RIB memory and GC cost without changing behaviour. Prove it with before/after benchmarks and a model-based correctness suite that passes on the **old** code first.
 
+## Production Scale (2 route collectors per machine)
+- **Unique prefixes per collector:** ~1,100,000 IPv4 + ~265,000 IPv6 (with cross-collector overlap)
+- **Total paths (with Add-Path across both collectors):** 8,590,593 IPv4 + 2,059,644 IPv6
+- **Deduplication:** `Server.v4AttrTable` and `Server.v6AttrTable` deduplicate `RouteAttributes` globally across both collectors and all Add-Path paths; trie nodes and `extrasPool` overflow slices remain per-peer (`IPv4Rib`/`IPv6Rib`). See [bugs.md](bugs.md) for bugs, protocol gaps, and memory/duplication breakdown.
+
 ## Baseline (measured 2026-12-15, routing_table v1.5.1, go1.27.4, full table, no attributes)
 | Metric | Value |
 |---|---|
