@@ -143,18 +143,17 @@ func (m *defaultGRManager) ReceiveEoR(ctx context.Context, peerIP string, family
 		return nil
 	}
 
+	// Read negotiated families before taking m.mu so p.mutex and m.mu are never held together.
+	p.mutex.RLock()
+	negotiated := p.param.AddrFamilies
+	p.mutex.RUnlock()
+
 	m.mu.Lock()
 	if _, ok := m.eorReceived[peerIP]; !ok {
 		m.eorReceived[peerIP] = make(map[Family]bool)
 	}
 	m.eorReceived[peerIP][family] = true
 	received := m.eorReceived[peerIP]
-	m.mu.Unlock()
-
-	// Check if we received EoR for all negotiated families
-	p.mutex.RLock()
-	negotiated := p.param.AddrFamilies
-	p.mutex.RUnlock()
 
 	allReceived := true
 	for _, f := range negotiated {
@@ -171,6 +170,7 @@ func (m *defaultGRManager) ReceiveEoR(ctx context.Context, peerIP string, family
 			allReceived = false
 		}
 	}
+	m.mu.Unlock()
 
 	if allReceived {
 		log.Printf("All EoRs received for peer %s, triggering purge", peerIP)
