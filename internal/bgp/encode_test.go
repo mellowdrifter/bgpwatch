@@ -119,5 +119,20 @@ func TestCreateOpenGracefulRestart(t *testing.T) {
 			t.Errorf("expected IPv6 Unicast GR as second family, got %+v", decoded.GRCapability.AFIs[1])
 		}
 	})
+
+	t.Run("nil parameters", func(t *testing.T) {
+		msg := CreateOpen(64500, 90, rid, nil)
+		params := msg[29:]
+		decoded, err := DecodeOptionalParameters(&params)
+		if err != nil {
+			t.Fatalf("DecodeOptionalParameters failed: %v", err)
+		}
+		if decoded.GRCapability == nil {
+			t.Fatal("expected GRCapability to be decoded, got nil")
+		}
+		if len(decoded.GRCapability.AFIs) != 1 || decoded.GRCapability.AFIs[0].AFI != 1 || decoded.GRCapability.AFIs[0].SAFI != 1 {
+			t.Errorf("expected IPv4 Unicast GR, got %+v", decoded.GRCapability.AFIs)
+		}
+	})
 }
 

@@ -148,21 +148,23 @@ func createParameters(p *Parameters, asn uint32) ([]byte, uint8) {
 	param = append(param, capGracefulRestart, grLen, 0, 0)
 	param = append(param, grFamilies...)
 
-	for _, a := range p.AddrFamilies {
-		if isIPv4Unicast(a) {
-			param = append(param, []byte{capMpBgp, 4, 0, 1, 0, 1}...)
+	if p != nil {
+		for _, a := range p.AddrFamilies {
+			if isIPv4Unicast(a) {
+				param = append(param, []byte{capMpBgp, 4, 0, 1, 0, 1}...)
+			}
+			if isIPv6Unicast(a) {
+				param = append(param, []byte{capMpBgp, 4, 0, 2, 0, 1}...)
+			}
 		}
-		if isIPv6Unicast(a) {
-			param = append(param, []byte{capMpBgp, 4, 0, 2, 0, 1}...)
-		}
-	}
 
-	for _, a := range p.AddPath {
-		if a.AFI == 1 && a.SAFI == 1 {
-			param = append(param, []byte{capAddPath, 4, 0, 1, 1, 1}...)
-		}
-		if a.AFI == 2 && a.SAFI == 1 {
-			param = append(param, []byte{capAddPath, 4, 0, 2, 1, 1}...)
+		for _, a := range p.AddPath {
+			if a.AFI == 1 && a.SAFI == 1 {
+				param = append(param, []byte{capAddPath, 4, 0, 1, 1, 1}...)
+			}
+			if a.AFI == 2 && a.SAFI == 1 {
+				param = append(param, []byte{capAddPath, 4, 0, 2, 1, 1}...)
+			}
 		}
 	}
 
