@@ -208,7 +208,6 @@ func TestFSM_SecondOpenOnEstablished(t *testing.T) {
 }
 
 func TestFSM_OpenBadVersion(t *testing.T) {
-	t.Skip("known gap: RFC 4271 §6.2 — OPEN with version != 4 closes without sending NOTIFICATION 2/1")
 	h := newFSMHarness(t, 64512, "192.0.2.13")
 	openMsg := bgp.CreateOpen(64500, 90, bgp.BGPID{2, 2, 2, 2}, &bgp.Parameters{})
 	openMsg[19] = 3 // Version = 3
@@ -219,7 +218,6 @@ func TestFSM_OpenBadVersion(t *testing.T) {
 }
 
 func TestFSM_OpenInvalidHoldTime(t *testing.T) {
-	t.Skip("known gap: RFC 4271 §6.2 — OPEN with hold time 1 or 2 is accepted without sending NOTIFICATION 2/6")
 	for _, ht := range []uint16{1, 2} {
 		h := newFSMHarness(t, 64512, "192.0.2.14")
 		openMsg := bgp.CreateOpen(64500, ht, bgp.BGPID{2, 2, 2, 2}, &bgp.Parameters{})
@@ -231,7 +229,6 @@ func TestFSM_OpenInvalidHoldTime(t *testing.T) {
 }
 
 func TestFSM_OpenZeroBGPID(t *testing.T) {
-	t.Skip("known gap: RFC 4271 §6.2 — OPEN with BGP Identifier 0.0.0.0 is accepted without sending NOTIFICATION 2/3")
 	h := newFSMHarness(t, 64512, "192.0.2.15")
 	openMsg := bgp.CreateOpen(64500, 90, bgp.BGPID{0, 0, 0, 0}, &bgp.Parameters{})
 	if _, err := h.remote.Write(openMsg); err != nil {

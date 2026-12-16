@@ -310,7 +310,7 @@ func (p *peer) HandleOpen() error {
 		return err
 	}
 	if version != 4 {
-		return fmt.Errorf("unsupported BGP version: %d", version)
+		return &bgpNotifyError{code: bgp.OpenError, subcode: 1, msg: fmt.Sprintf("unsupported BGP version: %d", version)}
 	}
 
 	var asn16 uint16
@@ -322,10 +322,16 @@ func (p *peer) HandleOpen() error {
 	if err := binary.Read(p.in, binary.BigEndian, &holdtime); err != nil {
 		return err
 	}
+	if holdtime == 1 || holdtime == 2 {
+		return &bgpNotifyError{code: bgp.OpenError, subcode: 6, msg: fmt.Sprintf("unacceptable hold time: %d", holdtime)}
+	}
 
 	var rid bgp.BGPID
 	if err := binary.Read(p.in, binary.BigEndian, &rid); err != nil {
 		return err
+	}
+	if rid == (bgp.BGPID{}) {
+		return &bgpNotifyError{code: bgp.OpenError, subcode: 3, msg: "bad BGP identifier: 0.0.0.0"}
 	}
 
 	var paramLen uint8
