@@ -313,7 +313,6 @@ func TestFSM_HoldTimerStartsAtOpen(t *testing.T) {
 
 func TestFSM_HeaderErrors(t *testing.T) {
 	t.Run("bad_marker", func(t *testing.T) {
-		t.Skip("known gap: RFC 4271 §6.1 — bad marker closes connection without sending NOTIFICATION 1/1")
 		h := newFSMHarness(t, 64512, "192.0.2.19")
 		msg := make([]byte, 19)
 		binary.BigEndian.PutUint16(msg[16:18], 19)
@@ -323,7 +322,6 @@ func TestFSM_HeaderErrors(t *testing.T) {
 	})
 
 	t.Run("length_lt_19", func(t *testing.T) {
-		t.Skip("known gap: RFC 4271 §6.1 — length < 19 closes connection without sending NOTIFICATION 1/2")
 		h := newFSMHarness(t, 64512, "192.0.2.20")
 		msg := make([]byte, 19)
 		copy(msg[:16], bgpMarker)
@@ -334,7 +332,6 @@ func TestFSM_HeaderErrors(t *testing.T) {
 	})
 
 	t.Run("unknown_type", func(t *testing.T) {
-		t.Skip("known gap: RFC 4271 §6.1 — unknown message type is logged without sending NOTIFICATION 1/3")
 		h := newFSMHarness(t, 64512, "192.0.2.21")
 		msg := buildBGPMessage(99, nil)
 		_, _ = h.remote.Write(msg)

@@ -125,7 +125,7 @@ func (p *peer) peerWorker() {
 		msg, stdBuf, extBuf, err := p.getMessage(maxLen)
 		if err != nil {
 			log.Printf("Bad BGP message from %s: %v\n", p.ip, err)
-			p.conn.Close()
+			p.handleErrorAndClose(err)
 			return
 		}
 
@@ -203,10 +203,17 @@ func (p *peer) peerWorker() {
 				log.Printf("Error handling Notification: %v\n", err)
 				p.conn.Close()
 			}
+			releaseMessageBuffers(stdBuf, extBuf)
 			return
+
+		case bgp.Refresh:
+			log.Printf("Route Refresh received from %s\n", p.ip)
 
 		default:
 			log.Printf("Unknown BGP message inbound from %s: %d\n", p.ip, header)
+			releaseMessageBuffers(stdBuf, extBuf)
+			p.sendNotificationAndClose(bgp.HeaderError, 3)
+			return
 		}
 
 		// Return buffer to pool after processing is complete and no references remain
@@ -252,13 +259,13 @@ func (p *peer) getMessage(maxLen uint16) ([]byte, *[bgp.MaxMessage]byte, *[bgp.M
 	// Validate marker
 	if !bytes.Equal(stdBuf[:16], bgpMarker) {
 		standardPool.Put(stdBuf)
-		return nil, nil, nil, fmt.Errorf("packet is not a BGP packet")
+		return nil, nil, nil, &bgpNotifyError{code: bgp.HeaderError, subcode: 1, msg: "packet is not a BGP packet"}
 	}
 
 	msgLen := int(binary.BigEndian.Uint16(stdBuf[16:18]))
 	if msgLen < bgp.MinMessage || msgLen > int(maxLen) {
 		standardPool.Put(stdBuf)
-		return nil, nil, nil, fmt.Errorf("invalid BGP message length: %d (max: %d)", msgLen, maxLen)
+		return nil, nil, nil, &bgpNotifyError{code: bgp.HeaderError, subcode: 2, msg: fmt.Sprintf("invalid BGP message length: %d (max: %d)", msgLen, maxLen)}
 	}
 
 	if msgLen <= bgp.MaxMessage {
