@@ -1,6 +1,9 @@
 package server
 
 import (
+	"bytes"
+	"log"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -60,5 +63,23 @@ func TestGetRid(t *testing.T) {
 		if !cmp.Equal(got, test.want) {
 			t.Errorf("Test (%s): got %#v, want %#v", test.desc, got, test.want)
 		}
+	}
+}
+
+func TestRunIngestBenchmarkPopulatesRIB(t *testing.T) {
+	var buf bytes.Buffer
+	oldOut := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(oldOut)
+
+	_, err := RunIngestBenchmark(100, false)
+	log.SetOutput(oldOut)
+	if err != nil {
+		t.Fatalf("RunIngestBenchmark: %v", err)
+	}
+
+	logged := buf.String()
+	if !strings.Contains(logged, "Routes: 100 IPv4, 0 IPv6") {
+		t.Fatalf("expected non-zero IPv4 routes in benchmark log, got:\n%s", logged)
 	}
 }

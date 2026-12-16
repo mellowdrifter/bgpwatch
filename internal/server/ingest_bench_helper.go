@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mellowdrifter/bgpwatch/internal/bgp"
+	"github.com/mellowdrifter/routing_table"
 )
 
 // IngestBenchmark runs a full-table ingestion benchmark.
@@ -39,6 +40,8 @@ func RunIngestBenchmark(prefixCount int, useAddPath bool) (BenchStats, error) {
 		conn:   c1,
 		ip:     "127.0.0.1",
 		quiet:  true,
+		v4rib:  routing_table.NewIPv4Rib(srv.v4AttrTable),
+		v6rib:  routing_table.NewIPv6Rib(srv.v6AttrTable),
 	}
 	if useAddPath {
 		p.param.AddPath = []bgp.AddPathCapability{
