@@ -154,8 +154,12 @@ func (s *Server) cleanOnce() {
 			p.mutex.RUnlock()
 			continue
 		}
-		if p.holdtime > 0 && !p.lastKeepalive.IsZero() {
-			if now.Sub(p.lastKeepalive) > time.Duration(p.holdtime)*time.Second {
+		if p.holdtime > 0 {
+			lastActivity := p.lastKeepalive
+			if lastActivity.IsZero() {
+				lastActivity = p.establishedTime
+			}
+			if !lastActivity.IsZero() && now.Sub(lastActivity) > time.Duration(p.holdtime)*time.Second {
 				dead = append(dead, p)
 			}
 		}
@@ -165,7 +169,8 @@ func (s *Server) cleanOnce() {
 
 	for _, p := range dead {
 		log.Printf("Holdtimer expired for %s", p.conn.RemoteAddr().String())
-		p.conn.Write(bgp.CreateNotification(bgp.HoldTimeExpired, 0))
+		_ = p.conn.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+		_, _ = p.conn.Write(bgp.CreateNotification(bgp.HoldTimeExpired, 0))
 		s.mutex.Lock()
 		if _, ok := s.peerStats[p.ip]; !ok {
 			s.peerStats[p.ip] = &persistentPeerStats{}

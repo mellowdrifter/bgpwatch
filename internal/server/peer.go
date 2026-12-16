@@ -356,6 +356,9 @@ func (p *peer) HandleOpen() error {
 	p.holdtime = holdtime
 	p.param = params
 	p.openReceived = true
+	if holdtime > 0 {
+		p.lastKeepalive = time.Now()
+	}
 
 	// Check for 32-bit ASN capability
 	emptyASN := [4]byte{}
@@ -472,6 +475,7 @@ func (p *peer) handleUpdate() error {
 
 	if withdraw == 0 && attrLength == 0 {
 		p.mutex.Lock()
+		p.lastKeepalive = time.Now()
 		p.v4eor = true
 		pa.V4EoR = true
 		p.prefixes = &pa
@@ -482,6 +486,7 @@ func (p *peer) handleUpdate() error {
 
 	if attrLength == 0 {
 		p.mutex.Lock()
+		p.lastKeepalive = time.Now()
 		p.prefixes = &pa
 		p.mutex.Unlock()
 		p.processRibUpdates()
@@ -516,6 +521,7 @@ func (p *peer) handleUpdate() error {
 	}
 
 	p.mutex.Lock()
+	p.lastKeepalive = time.Now()
 	if pa.V4EoR {
 		p.v4eor = true
 	}

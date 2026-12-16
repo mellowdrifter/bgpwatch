@@ -267,7 +267,6 @@ func TestFSM_HoldTimeZero(t *testing.T) {
 }
 
 func TestFSM_UpdateResetsHoldTimer(t *testing.T) {
-	t.Skip("known gap: RFC 4271 §4.4 — received UPDATE does not update lastKeepalive")
 	h := newFSMHarness(t, 64512, "192.0.2.17")
 	h.openSession(t, 64500, 3, nil)
 	h.syncKeepalive(t)
@@ -290,17 +289,26 @@ func TestFSM_UpdateResetsHoldTimer(t *testing.T) {
 }
 
 func TestFSM_HoldTimerStartsAtOpen(t *testing.T) {
-	t.Skip("known gap: RFC 4271 §4.2/§8 — lastKeepalive remains zero until first KEEPALIVE, so silent peer never expires")
 	h := newFSMHarness(t, 64512, "192.0.2.18")
 	h.openSession(t, 64500, 3, nil)
 
 	// Simulate elapsed hold time without any KEEPALIVE ever arriving.
 	h.peer.mutex.Lock()
+	if h.peer.lastKeepalive.IsZero() {
+		h.peer.mutex.Unlock()
+		t.Fatal("lastKeepalive remained zero after OPEN")
+	}
 	h.peer.establishedTime = time.Now().Add(-10 * time.Second)
+	h.peer.lastKeepalive = h.peer.establishedTime
 	h.peer.mutex.Unlock()
 
-	h.srv.cleanOnce()
+	cleanDone := make(chan struct{})
+	go func() {
+		h.srv.cleanOnce()
+		close(cleanDone)
+	}()
 	assertNotificationAndClose(t, h, bgp.HoldTimeExpired, 0)
+	<-cleanDone
 }
 
 func TestFSM_HeaderErrors(t *testing.T) {
