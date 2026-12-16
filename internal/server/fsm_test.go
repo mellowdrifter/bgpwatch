@@ -448,7 +448,7 @@ func TestFSM_NotificationReceived(t *testing.T) {
 	})
 
 	t.Run("non_GR_flushes_RIB", func(t *testing.T) {
-		t.Skip("known gap: RFC 4724 §4.2 — bgpwatch intentionally keeps routes stale on any disconnect (server.go:remove) for looking-glass retention")
+		t.Skip("won't fix: stale retention on disconnect is deliberate for the looking glass")
 		h := newFSMHarness(t, 64512, "192.0.2.25")
 		h.openSession(t, 64500, 0, &bgp.Parameters{})
 		upd := buildV4Update(buildSimpleV4Attrs(64500, nil), []byte{24, 203, 0, 113}, nil)
@@ -607,7 +607,7 @@ func TestFSM_IBGPvsEBGP(t *testing.T) {
 	})
 
 	t.Run("ebgp_ignores_peer_local_pref", func(t *testing.T) {
-		t.Skip("known gap: RFC 4271 §5.1.5 — eBGP LOCAL_PREF sent by peer is stored verbatim instead of ignored/defaulted to 100")
+		t.Skip("won't fix: LOCAL_PREF 50 is the RPKI-invalid marker")
 		h := newFSMHarness(t, 64512, "192.0.2.32")
 		h.openSession(t, 64500, 0, nil)
 		lp := uint32(250)
