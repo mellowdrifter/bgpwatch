@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -66,7 +67,47 @@ type peer struct {
 	eorFallbackTimer *time.Timer
 	msgRecv          uint64
 	inUpdates        uint64
+	openReceived     bool
 	memCleanupOnce   sync.Once
+}
+
+type bgpNotifyError struct {
+	code    uint8
+	subcode uint8
+	msg     string
+}
+
+func (e *bgpNotifyError) Error() string {
+	return e.msg
+}
+
+func releaseMessageBuffers(stdBuf *[bgp.MaxMessage]byte, extBuf *[bgp.MaxExtendedMessage]byte) {
+	if stdBuf != nil {
+		standardPool.Put(stdBuf)
+	} else if extBuf != nil {
+		extendedPool.Put(extBuf)
+	}
+}
+
+func (p *peer) isOpenReceived() bool {
+	p.mutex.RLock()
+	defer p.mutex.RUnlock()
+	return p.openReceived
+}
+
+func (p *peer) sendNotificationAndClose(code, subcode uint8) {
+	_ = p.conn.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+	_, _ = p.conn.Write(bgp.CreateNotification(code, subcode))
+	_ = p.conn.Close()
+}
+
+func (p *peer) handleErrorAndClose(err error) {
+	var ne *bgpNotifyError
+	if errors.As(err, &ne) {
+		p.sendNotificationAndClose(ne.code, ne.subcode)
+		return
+	}
+	_ = p.conn.Close()
 }
 
 func (p *peer) peerWorker() {
@@ -106,9 +147,16 @@ func (p *peer) peerWorker() {
 
 		switch header {
 		case bgp.Open:
+			if p.isOpenReceived() {
+				log.Printf("Unexpected second OPEN from %s\n", p.ip)
+				releaseMessageBuffers(stdBuf, extBuf)
+				p.sendNotificationAndClose(bgp.FsmError, 0)
+				return
+			}
 			if err := p.HandleOpen(); err != nil {
 				log.Printf("Error handling Open: %v\n", err)
-				p.conn.Close()
+				releaseMessageBuffers(stdBuf, extBuf)
+				p.handleErrorAndClose(err)
 				return
 			}
 			p.conn.Write(bgp.CreateOpen(p.server.Conf.Asn, p.holdtime, p.rid, &p.param))
@@ -118,19 +166,33 @@ func (p *peer) peerWorker() {
 			}
 
 		case bgp.Keepalive:
+			if !p.isOpenReceived() {
+				log.Printf("KEEPALIVE received before OPEN from %s\n", p.ip)
+				releaseMessageBuffers(stdBuf, extBuf)
+				p.sendNotificationAndClose(bgp.FsmError, 0)
+				return
+			}
 			if err := p.HandleKeepalive(); err != nil {
 				log.Printf("Error handling Keepalive: %v\n", err)
+				releaseMessageBuffers(stdBuf, extBuf)
 				p.conn.Close()
 				return
 			}
 			p.conn.Write(bgp.CreateKeepAlive())
 
 		case bgp.Update:
+			if !p.isOpenReceived() {
+				log.Printf("UPDATE received before OPEN from %s\n", p.ip)
+				releaseMessageBuffers(stdBuf, extBuf)
+				p.sendNotificationAndClose(bgp.FsmError, 0)
+				return
+			}
 			p.mutex.Lock()
 			p.inUpdates++
 			p.mutex.Unlock()
 			if err := p.handleUpdate(); err != nil {
 				log.Printf("Error handling Update: %v\n", err)
+				releaseMessageBuffers(stdBuf, extBuf)
 				p.conn.Close()
 				return
 			}
@@ -148,11 +210,7 @@ func (p *peer) peerWorker() {
 		}
 
 		// Return buffer to pool after processing is complete and no references remain
-		if stdBuf != nil {
-			standardPool.Put(stdBuf)
-		} else if extBuf != nil {
-			extendedPool.Put(extBuf)
-		}
+		releaseMessageBuffers(stdBuf, extBuf)
 	}
 }
 
@@ -291,6 +349,7 @@ func (p *peer) HandleOpen() error {
 	p.peerAsn = uint32(asn16)
 	p.holdtime = holdtime
 	p.param = params
+	p.openReceived = true
 
 	// Check for 32-bit ASN capability
 	emptyASN := [4]byte{}

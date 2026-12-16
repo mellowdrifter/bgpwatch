@@ -180,7 +180,6 @@ func buildSimpleV4Attrs(asn uint32, localPref *uint32) []byte {
 }
 
 func TestFSM_UpdateBeforeOpen(t *testing.T) {
-	t.Skip("known gap: RFC 4271 §6.5/§8 — UPDATE before OPEN does not send NOTIFICATION 5/0")
 	h := newFSMHarness(t, 64512, "192.0.2.10")
 	upd := buildV4Update(nil, nil, nil)
 	if _, err := h.remote.Write(upd); err != nil {
@@ -190,7 +189,6 @@ func TestFSM_UpdateBeforeOpen(t *testing.T) {
 }
 
 func TestFSM_KeepaliveBeforeOpen(t *testing.T) {
-	t.Skip("known gap: RFC 4271 §6.5/§8 — KEEPALIVE before OPEN is replied to instead of sending NOTIFICATION 5/0")
 	h := newFSMHarness(t, 64512, "192.0.2.11")
 	if _, err := h.remote.Write(bgp.CreateKeepAlive()); err != nil {
 		t.Fatal(err)
@@ -199,7 +197,6 @@ func TestFSM_KeepaliveBeforeOpen(t *testing.T) {
 }
 
 func TestFSM_SecondOpenOnEstablished(t *testing.T) {
-	t.Skip("known gap: RFC 4271 §6.5/§8 — second OPEN on active session re-runs HandleOpen instead of sending NOTIFICATION 5/0")
 	h := newFSMHarness(t, 64512, "192.0.2.12")
 	h.openSession(t, 64500, 0, nil)
 
