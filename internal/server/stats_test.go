@@ -141,3 +141,66 @@ func TestCollectStatsAttrDedup(t *testing.T) {
 		}
 	}
 }
+
+func TestCollectStatsSharedAttrAccounting(t *testing.T) {
+	s := New(Config{})
+
+	attrA := &routing_table.RouteAttributes{
+		LocalPref:   100,
+		AsPath:      []uint32{64500, 15169},
+		Communities: []uint32{65000<<16 | 1},
+	}
+	attrB := &routing_table.RouteAttributes{
+		LocalPref: 200,
+		AsPath:    []uint32{64501, 13335},
+	}
+
+	p1v4 := routing_table.NewIPv4Rib(s.v4AttrTable)
+	p2v4 := routing_table.NewIPv4Rib(s.v4AttrTable)
+	p1v6 := routing_table.NewIPv6Rib(s.v6AttrTable)
+	p2v6 := routing_table.NewIPv6Rib(s.v6AttrTable)
+
+	p1v4.Insert(routing_table.Route{Prefix: netip.MustParsePrefix("192.0.2.0/24"), PathID: 1, Attributes: attrA})
+	p2v4.Insert(routing_table.Route{Prefix: netip.MustParsePrefix("198.51.100.0/24"), PathID: 1, Attributes: attrB})
+	p1v6.Insert(routing_table.Route{Prefix: netip.MustParsePrefix("2001:db8:1::/48"), PathID: 1, Attributes: attrA})
+	p2v6.Insert(routing_table.Route{Prefix: netip.MustParsePrefix("2001:db8:2::/48"), PathID: 1, Attributes: attrB})
+
+	p1 := &peer{ip: "192.0.2.1", v4rib: p1v4, v6rib: p1v6}
+	p2 := &peer{ip: "192.0.2.2", v4rib: p2v4, v6rib: p2v6}
+	p1.status.Store(uint32(StatusEstablished))
+	p2.status.Store(uint32(StatusEstablished))
+	s.peers = []*peer{p1, p2}
+
+	v4Mem := p1v4.MemoryUsage()
+	v6Mem := p1v6.MemoryUsage()
+	p2v4Mem := p2v4.MemoryUsage()
+	p2v6Mem := p2v6.MemoryUsage()
+
+	stats := s.collectStats()
+
+	wantP1 := v4Mem.RoutingTablesEffective + v4Mem.RoutingTablesOverhead + v6Mem.RoutingTablesEffective + v6Mem.RoutingTablesOverhead
+	wantP2 := p2v4Mem.RoutingTablesEffective + p2v4Mem.RoutingTablesOverhead + p2v6Mem.RoutingTablesEffective + p2v6Mem.RoutingTablesOverhead
+	if got := stats.PeerStats[s.getPeerName(p1)].RibRamBytes; got != wantP1 {
+		t.Errorf("p1 RibRamBytes = %d, want %d (trie RAM only)", got, wantP1)
+	}
+	if got := stats.PeerStats[s.getPeerName(p2)].RibRamBytes; got != wantP2 {
+		t.Errorf("p2 RibRamBytes = %d, want %d (trie RAM only)", got, wantP2)
+	}
+
+	wantTotal := wantP1 + wantP2 +
+		v4Mem.RouteAttributesEffective + v4Mem.RouteAttributesOverhead +
+		v6Mem.RouteAttributesEffective + v6Mem.RouteAttributesOverhead
+	if stats.TotalPeerRibRamBytes != wantTotal {
+		t.Errorf("TotalPeerRibRamBytes = %d, want %d (shared attr RAM counted once)", stats.TotalPeerRibRamBytes, wantTotal)
+	}
+
+	// With 0 peers attached to s, AttrDedupStats.StoredBytes should still come directly from AttrTable.
+	s.peers = nil
+	zeroPeerStats := s.collectStats()
+	if got := zeroPeerStats.GetIpv4AttrDedup().GetStoredBytes(); got != v4Mem.RouteAttributesEffective {
+		t.Errorf("0-peer Ipv4AttrDedup.StoredBytes = %d, want %d", got, v4Mem.RouteAttributesEffective)
+	}
+	if got := zeroPeerStats.GetIpv6AttrDedup().GetStoredBytes(); got != v6Mem.RouteAttributesEffective {
+		t.Errorf("0-peer Ipv6AttrDedup.StoredBytes = %d, want %d", got, v6Mem.RouteAttributesEffective)
+	}
+}

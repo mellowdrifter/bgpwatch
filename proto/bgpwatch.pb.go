@@ -715,21 +715,22 @@ type PeerStats struct {
 	TotalWithdrawals           uint64                 `protobuf:"varint,3,opt,name=total_withdrawals,json=totalWithdrawals,proto3" json:"total_withdrawals,omitempty"`
 	RibRamBytes                uint64                 `protobuf:"varint,4,opt,name=rib_ram_bytes,json=ribRamBytes,proto3" json:"rib_ram_bytes,omitempty"`
 	AddPath                    bool                   `protobuf:"varint,5,opt,name=add_path,json=addPath,proto3" json:"add_path,omitempty"`
-	UniqueAttributes           uint64                 `protobuf:"varint,6,opt,name=unique_attributes,json=uniqueAttributes,proto3" json:"unique_attributes,omitempty"`
-	GracefulRestart            bool                   `protobuf:"varint,7,opt,name=graceful_restart,json=gracefulRestart,proto3" json:"graceful_restart,omitempty"`
-	Ipv4Eor                    bool                   `protobuf:"varint,8,opt,name=ipv4_eor,json=ipv4Eor,proto3" json:"ipv4_eor,omitempty"`
-	Ipv6Eor                    bool                   `protobuf:"varint,9,opt,name=ipv6_eor,json=ipv6Eor,proto3" json:"ipv6_eor,omitempty"`
-	Name                       string                 `protobuf:"bytes,10,opt,name=name,proto3" json:"name,omitempty"`
-	GrActive                   bool                   `protobuf:"varint,11,opt,name=gr_active,json=grActive,proto3" json:"gr_active,omitempty"`
-	State                      string                 `protobuf:"bytes,12,opt,name=state,proto3" json:"state,omitempty"`
-	MsgRecv                    uint64                 `protobuf:"varint,13,opt,name=msg_recv,json=msgRecv,proto3" json:"msg_recv,omitempty"`
-	InUpdates                  uint64                 `protobuf:"varint,14,opt,name=in_updates,json=inUpdates,proto3" json:"in_updates,omitempty"`
-	Flaps                      uint32                 `protobuf:"varint,15,opt,name=flaps,proto3" json:"flaps,omitempty"`
-	LastNotification           string                 `protobuf:"bytes,16,opt,name=last_notification,json=lastNotification,proto3" json:"last_notification,omitempty"`
-	PrefixCount                uint64                 `protobuf:"varint,17,opt,name=prefix_count,json=prefixCount,proto3" json:"prefix_count,omitempty"`
-	PathCount                  uint64                 `protobuf:"varint,18,opt,name=path_count,json=pathCount,proto3" json:"path_count,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// Shared table-wide unique attribute count across all peers (not per-peer).
+	UniqueAttributes uint64 `protobuf:"varint,6,opt,name=unique_attributes,json=uniqueAttributes,proto3" json:"unique_attributes,omitempty"`
+	GracefulRestart  bool   `protobuf:"varint,7,opt,name=graceful_restart,json=gracefulRestart,proto3" json:"graceful_restart,omitempty"`
+	Ipv4Eor          bool   `protobuf:"varint,8,opt,name=ipv4_eor,json=ipv4Eor,proto3" json:"ipv4_eor,omitempty"`
+	Ipv6Eor          bool   `protobuf:"varint,9,opt,name=ipv6_eor,json=ipv6Eor,proto3" json:"ipv6_eor,omitempty"`
+	Name             string `protobuf:"bytes,10,opt,name=name,proto3" json:"name,omitempty"`
+	GrActive         bool   `protobuf:"varint,11,opt,name=gr_active,json=grActive,proto3" json:"gr_active,omitempty"`
+	State            string `protobuf:"bytes,12,opt,name=state,proto3" json:"state,omitempty"`
+	MsgRecv          uint64 `protobuf:"varint,13,opt,name=msg_recv,json=msgRecv,proto3" json:"msg_recv,omitempty"`
+	InUpdates        uint64 `protobuf:"varint,14,opt,name=in_updates,json=inUpdates,proto3" json:"in_updates,omitempty"`
+	Flaps            uint32 `protobuf:"varint,15,opt,name=flaps,proto3" json:"flaps,omitempty"`
+	LastNotification string `protobuf:"bytes,16,opt,name=last_notification,json=lastNotification,proto3" json:"last_notification,omitempty"`
+	PrefixCount      uint64 `protobuf:"varint,17,opt,name=prefix_count,json=prefixCount,proto3" json:"prefix_count,omitempty"`
+	PathCount        uint64 `protobuf:"varint,18,opt,name=path_count,json=pathCount,proto3" json:"path_count,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *PeerStats) Reset() {

@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unsafe"
 
 	pb "github.com/mellowdrifter/bgpwatch/proto"
 	"github.com/mellowdrifter/bogons"
@@ -129,6 +130,16 @@ func buildAttrDedupStats(totalPaths, uniqueAttrs, storedBytes uint64) *pb.AttrDe
 	return stats
 }
 
+func attrTableMemBytes(at *routing_table.AttrTable) (unique, effective, overhead uint64) {
+	if at == nil {
+		return 0, 0, 0
+	}
+	count, sliceBytes := at.GetStats()
+	effective = count*uint64(unsafe.Sizeof(routing_table.RouteAttributes{})) + sliceBytes
+	overhead = count * 48
+	return count, effective, overhead
+}
+
 func (s *Server) collectStats() *pb.SystemStatsResponse {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
@@ -140,39 +151,27 @@ func (s *Server) collectStats() *pb.SystemStatsResponse {
 
 	var totalPeerRam uint64
 	var totalV4Paths, totalV6Paths uint64
-	var v4StoredBytes, v6StoredBytes uint64
-	var haveV4Stored, haveV6Stored bool
 	peerStats := make(map[string]*pb.PeerStats)
 	for _, p := range peers {
 		var peerRam uint64
 		var attrCount, pfxCount, pathCount uint64
 		if p.v4rib != nil {
 			pmem := p.v4rib.MemoryUsage()
-			peerRam += pmem.RoutingTablesEffective + pmem.RoutingTablesOverhead +
-				pmem.RouteAttributesEffective + pmem.RouteAttributesOverhead
+			peerRam += pmem.RoutingTablesEffective + pmem.RoutingTablesOverhead
 			attrCount += uint64(p.v4rib.AttributeCount())
 			pfxCount += uint64(p.v4rib.Count())
 			v4Paths := uint64(p.v4rib.PathCount())
 			pathCount += v4Paths
 			totalV4Paths += v4Paths
-			if !haveV4Stored {
-				v4StoredBytes = pmem.RouteAttributesEffective
-				haveV4Stored = true
-			}
 		}
 		if p.v6rib != nil {
 			pmem := p.v6rib.MemoryUsage()
-			peerRam += pmem.RoutingTablesEffective + pmem.RoutingTablesOverhead +
-				pmem.RouteAttributesEffective + pmem.RouteAttributesOverhead
+			peerRam += pmem.RoutingTablesEffective + pmem.RoutingTablesOverhead
 			attrCount += uint64(p.v6rib.AttributeCount())
 			pfxCount += uint64(p.v6rib.Count())
 			v6Paths := uint64(p.v6rib.PathCount())
 			pathCount += v6Paths
 			totalV6Paths += v6Paths
-			if !haveV6Stored {
-				v6StoredBytes = pmem.RouteAttributesEffective
-				haveV6Stored = true
-			}
 		}
 
 		totalPeerRam += peerRam
@@ -217,13 +216,9 @@ func (s *Server) collectStats() *pb.SystemStatsResponse {
 
 	ps := s.sampler.Get()
 
-	var v4Unique, v6Unique uint64
-	if s.v4AttrTable != nil {
-		v4Unique, _ = s.v4AttrTable.GetStats()
-	}
-	if s.v6AttrTable != nil {
-		v6Unique, _ = s.v6AttrTable.GetStats()
-	}
+	v4Unique, v4AttrEff, v4AttrOvh := attrTableMemBytes(s.v4AttrTable)
+	v6Unique, v6AttrEff, v6AttrOvh := attrTableMemBytes(s.v6AttrTable)
+	totalPeerRam += v4AttrEff + v4AttrOvh + v6AttrEff + v6AttrOvh
 
 	return &pb.SystemStatsResponse{
 		TotalAppRamBytes:     m.Sys,
@@ -237,8 +232,8 @@ func (s *Server) collectStats() *pb.SystemStatsResponse {
 		PeerStats:            peerStats,
 		PssBytes:             uint64(ps.PSSBytes),
 		RssBytes:             uint64(ps.RSSBytes),
-		Ipv4AttrDedup:        buildAttrDedupStats(totalV4Paths, v4Unique, v4StoredBytes),
-		Ipv6AttrDedup:        buildAttrDedupStats(totalV6Paths, v6Unique, v6StoredBytes),
+		Ipv4AttrDedup:        buildAttrDedupStats(totalV4Paths, v4Unique, v4AttrEff),
+		Ipv6AttrDedup:        buildAttrDedupStats(totalV6Paths, v6Unique, v6AttrEff),
 	}
 }
 
