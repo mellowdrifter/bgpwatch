@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/netip"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -202,5 +203,98 @@ func TestCollectStatsSharedAttrAccounting(t *testing.T) {
 	}
 	if got := zeroPeerStats.GetIpv6AttrDedup().GetStoredBytes(); got != v6Mem.RouteAttributesEffective {
 		t.Errorf("0-peer Ipv6AttrDedup.StoredBytes = %d, want %d", got, v6Mem.RouteAttributesEffective)
+	}
+}
+
+func TestExtractBuildVersions(t *testing.T) {
+	t.Run("tagged release and mellowdrifter deps", func(t *testing.T) {
+		bi := &debug.BuildInfo{
+			Main: debug.Module{Path: "github.com/mellowdrifter/bgpwatch", Version: "v1.6.1"},
+			Deps: []*debug.Module{
+				{Path: "github.com/mellowdrifter/routing_table", Version: "v1.6.1"},
+				{Path: "github.com/mellowdrifter/bogons", Version: "v1.4.1"},
+				{
+					Path:    "github.com/mellowdrifter/other",
+					Version: "v0.1.0",
+					Replace: &debug.Module{Path: "github.com/mellowdrifter/other", Version: "v0.2.0"},
+				},
+				{Path: "google.golang.org/grpc", Version: "v1.84.0"},
+			},
+		}
+
+		ver, mods := extractBuildVersions(bi, "")
+		if ver != "v1.6.1" {
+			t.Fatalf("version = %q, want %q", ver, "v1.6.1")
+		}
+		want := map[string]string{
+			"bgpwatch":      "v1.6.1",
+			"routing_table": "v1.6.1",
+			"bogons":        "v1.4.1",
+			"other":         "v0.2.0",
+		}
+		if len(mods) != len(want) {
+			t.Fatalf("mods len = %d (%v), want %d (%v)", len(mods), mods, len(want), want)
+		}
+		for k, w := range want {
+			if got := mods[k]; got != w {
+				t.Errorf("mods[%q] = %q, want %q", k, got, w)
+			}
+		}
+	})
+
+	t.Run("devel falls back to short vcs revision with dirty suffix", func(t *testing.T) {
+		bi := &debug.BuildInfo{
+			Main: debug.Module{Path: "github.com/mellowdrifter/bgpwatch", Version: "(devel)"},
+			Settings: []debug.BuildSetting{
+				{Key: "vcs.revision", Value: "abcdef1234567890"},
+				{Key: "vcs.modified", Value: "true"},
+			},
+		}
+
+		ver, mods := extractBuildVersions(bi, "")
+		if ver != "abcdef1-dirty" {
+			t.Fatalf("version = %q, want %q", ver, "abcdef1-dirty")
+		}
+		if mods["bgpwatch"] != "abcdef1-dirty" {
+			t.Errorf("mods[bgpwatch] = %q, want %q", mods["bgpwatch"], "abcdef1-dirty")
+		}
+	})
+
+	t.Run("explicit override wins", func(t *testing.T) {
+		bi := &debug.BuildInfo{
+			Main: debug.Module{Path: "github.com/mellowdrifter/bgpwatch", Version: "v1.6.1"},
+		}
+		ver, mods := extractBuildVersions(bi, "v1.6.1-custom")
+		if ver != "v1.6.1-custom" || mods["bgpwatch"] != "v1.6.1-custom" {
+			t.Fatalf("got (%q, %v), want v1.6.1-custom", ver, mods)
+		}
+	})
+}
+
+func TestCollectStatsPopulatesVersions(t *testing.T) {
+	s := New(Config{})
+	stats := s.collectStats()
+	if stats.GetVersion() == "" {
+		t.Fatalf("expected non-empty Version")
+	}
+	mods := stats.GetModuleVersions()
+	orig := mods["bgpwatch"]
+	if orig == "" {
+		t.Fatalf("expected non-empty ModuleVersions[bgpwatch], got %v", mods)
+	}
+	if orig != stats.GetVersion() {
+		t.Errorf("ModuleVersions[bgpwatch] = %q, want %q", orig, stats.GetVersion())
+	}
+
+	// Mutating returned map must not affect future collectStats() calls.
+	mods["bgpwatch"] = "mutated"
+	mods["injected"] = "bad"
+
+	stats2 := s.collectStats()
+	if got := stats2.GetModuleVersions()["bgpwatch"]; got != orig {
+		t.Errorf("second call ModuleVersions[bgpwatch] = %q, want %q", got, orig)
+	}
+	if _, exists := stats2.GetModuleVersions()["injected"]; exists {
+		t.Errorf("mutation leaked into subsequent collectStats() call")
 	}
 }

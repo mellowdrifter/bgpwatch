@@ -220,6 +220,8 @@ func (s *Server) collectStats() *pb.SystemStatsResponse {
 	v6Unique, v6AttrEff, v6AttrOvh := attrTableMemBytes(s.v6AttrTable)
 	totalPeerRam += v4AttrEff + v4AttrOvh + v6AttrEff + v6AttrOvh
 
+	ver, mods := runningBuildVersions()
+
 	return &pb.SystemStatsResponse{
 		TotalAppRamBytes:     m.Sys,
 		HeapAllocBytes:       m.HeapAlloc,
@@ -234,6 +236,8 @@ func (s *Server) collectStats() *pb.SystemStatsResponse {
 		RssBytes:             uint64(ps.RSSBytes),
 		Ipv4AttrDedup:        buildAttrDedupStats(totalV4Paths, v4Unique, v4AttrEff),
 		Ipv6AttrDedup:        buildAttrDedupStats(totalV6Paths, v6Unique, v6AttrEff),
+		Version:              ver,
+		ModuleVersions:       mods,
 	}
 }
 

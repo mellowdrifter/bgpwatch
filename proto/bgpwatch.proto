@@ -117,6 +117,8 @@ message SystemStatsResponse {
   uint64 heap_objects = 11;
   AttrDedupStats ipv4_attr_dedup = 12;
   AttrDedupStats ipv6_attr_dedup = 13;
+  string version = 14;
+  map<string, string> module_versions = 15;
 }
 
 
