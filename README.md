@@ -1,39 +1,38 @@
-# BGPWATCH
+# bgpwatch
 
-A highly concurrent, memory-optimized BGP daemon that listens for BGP connections, ingests full Internet routing tables, and exposes deep visibility and analytics via a gRPC/HTTP API.
+`bgpwatch` is a passive BGP collector written in Go. It accepts incoming BGP sessions, holds full IPv4 and IPv6 Internet routing tables in memory, and serves lookups and memory stats over gRPC and HTTP (`/stats`).
 
 ## Features
 
-- **Passive Collector**: Listens for any incoming BGP connections and acts as a passive analytics sink (never readvertises routes).
-- **Multi-Path / Add-Path Support**: Natively supports ingesting and storing multiple paths for the exact same prefix via BGP Add-Path.
-- **Memory Optimized RIB**: Implements a highly memory-efficient Radix Trie with globally deduplicated Route Attributes (AS Paths, Communities, LocalPref).
-- **Security**: Supports TCP MD5 authentication for securing peer sessions.
-- **Observability API**: Provides a gRPC and HTTP (`/stats`) API to query exact paths, masks, routing distributions, and regex-based AS Path searches across multiple peers.
+- Passive collector that accepts BGP sessions and never readvertises routes.
+- Multi-path storage with BGP Add-Path (RFC 7911).
+- Per-peer IPv4 and IPv6 RIBs backed by `github.com/mellowdrifter/routing_table` v1.6, with shared path attribute deduplication across peers.
+- TCP MD5 authentication (RFC 2385) configured per peer.
+- gRPC API (port 1179) and HTTP stats endpoint (`/stats`, port 1180) for exact and LPM lookups, mask distributions, origin and community queries, AS-path regex searches, and memory/dedup metrics.
 
 ## Supported RFCs
 
-BGPWatch natively implements the following specifications:
 - [RFC 4271](https://tools.ietf.org/html/rfc4271) - A Border Gateway Protocol 4 (BGP-4)
 - [RFC 2858](https://tools.ietf.org/html/rfc2858) - Multiprotocol Extensions for BGP-4 (IPv4/IPv6)
-- [RFC 4456](https://tools.ietf.org/html/rfc4456) - BGP Route Reflection (Client capability)
+- [RFC 4456](https://tools.ietf.org/html/rfc4456) - BGP Route Reflection (client capability)
+- [RFC 4724](https://tools.ietf.org/html/rfc4724) - Graceful Restart Mechanism for BGP
 - [RFC 6793](https://tools.ietf.org/html/rfc6793) - BGP Support for Four-Octet AS Number Space
 - [RFC 1997](https://tools.ietf.org/html/rfc1997) - BGP Communities Attribute
 - [RFC 8092](https://tools.ietf.org/html/rfc8092) - BGP Large Communities Attribute
 - [RFC 2385](https://tools.ietf.org/html/rfc2385) - Protection of BGP Sessions via the TCP MD5 Signature Option
 - [RFC 7911](https://tools.ietf.org/html/rfc7911) - Advertisement of Multiple Paths in BGP (Add-Path)
 
-## Getting Started
+## Building
 
-Building the project requires only the standard Go compiler with no external dependencies.
+Requires Go 1.27 or newer:
+
 ```bash
-go build -o bgpwatch .
+go build -o bgpwatch ./cmd/bgpwatch
 ```
 
 ## Options
 
-```bash
-$ sudo ./bgpwatch --help
-
+```text
 Usage of ./bgpwatch:
   -asn uint
         my autonomous system number (default 64533)
@@ -42,13 +41,17 @@ Usage of ./bgpwatch:
   -endofrib
         log updates only when EoR received
   -gogc int
-        set the garbage collection target percentage (default 100)
+        set the garbage collection target percentage (default 50)
   -grpc int
         gRPC listen port (default 1179)
+  -http int
+        HTTP stats listen port (default 1180)
   -ignore-communities
         ignore and discard BGP communities and large communities
   -log string
         log location, stdout if not given
+  -memlimit int
+        set memory limit in MiB (default 3500)
   -port int
         listen port (default 179)
   -quiet
@@ -57,83 +60,20 @@ Usage of ./bgpwatch:
         router id (default "0.0.0.1")
 ```
 
-## Memory Optimized Routing Table
+## Routing table layout
 
-BGPWatch utilizes a highly memory-optimized Radix Trie combined with a Deduplicated Attribute Table. If a remote peer sends multiple paths (Add-Path) for the same prefix, the daemon deduplicates the structural information, saving significant memory.
+Each peer has its own `IPv4Rib` and `IPv6Rib` so Graceful Restart (`MarkAllStale`, `DeleteStaleRoutes`, `Reset`) and per-peer lookups stay isolated. The server owns one shared `v4AttrTable` and one shared `v6AttrTable` across all peers.
 
-Here is how 6 different paths for the same prefix (e.g. `8.8.8.0/24`) are stored efficiently in the peer's RIB in RAM:
+`routing_table` v1.6 stores trie nodes in chunked noscan arenas (16,384 nodes per chunk, 24 bytes per node) with no Go pointers, so Go's garbage collector skips the tries. Each node holds its first path inline and spills extra Add-Path entries into a per-RIB `extrasPool` of 12-byte pointer-free structs. Path attributes (AS path, communities, large communities, local pref) live once in the shared `AttrTable` and are referenced by a 4-byte `uint32` slot index resolved lock-free via `atomic.Pointer[[]*RouteAttributes]`.
 
-```mermaid
-graph TD
-    classDef array fill:#2b303a,stroke:#4a5568,color:#e2e8f0
-    classDef node fill:#1a365d,stroke:#2b6cb0,color:#e2e8f0
-    classDef map fill:#553c9a,stroke:#805ad5,color:#e2e8f0
-    classDef attr fill:#276749,stroke:#48bb78,color:#e2e8f0
-    
-    subgraph "1. IPv4 Root Array (Indexed by 1st Octet)"
-        Root[ipv4Root array]:::array
-        Idx["Index [8] (for 8.x.x.x)"]:::array
-        Root --- Idx
-    end
+On dual-collector production servers carrying about 1.10M IPv4 and 265k IPv6 prefixes per collector (roughly 21.4M total paths with Add-Path), each per-peer trie takes about 55 MiB (IPv4) and 24 MiB (IPv6), and the shared attribute tables deduplicate IPv4 by about 14.7x (93% savings) and IPv6 by about 8.3x (88% savings).
 
-    subgraph "2. Binary Trie (Traversing bits 9 to 24)"
-        Node1[node]:::node
-        Node2[node]:::node
-        Node3["node (Target: 8.8.8.0/24)"]:::node
-        
-        Idx -->|bit 0| Node1
-        Node1 -.->|...| Node2
-        Node2 -->|bit 1| Node3
-    end
+For the full memory layout, parentless pruning, and benchmarks, see [arena-trie-architecture.md](https://github.com/mellowdrifter/routing_table/blob/master/docs/arena-trie-architecture.md) in the `routing_table` repository.
 
-    subgraph "3. Path Map (Stored on the Target Node)"
-        PathsMap["paths map[uint32]*RouteAttributes"]:::map
-        
-        Path1["PathID: 101"]:::map
-        Path2["PathID: 102"]:::map
-        Path3["PathID: 103"]:::map
-        Path4["PathID: 104"]:::map
-        Path5["PathID: 105"]:::map
-        Path6["PathID: 106"]:::map
-        
-        Node3 --> PathsMap
-        PathsMap --- Path1
-        PathsMap --- Path2
-        PathsMap --- Path3
-        PathsMap --- Path4
-        PathsMap --- Path5
-        PathsMap --- Path6
-    end
+## Author
 
-    subgraph "4. Deduplicated Attribute Table (Global to the RIB)"
-        AttrTable["attrTable map[uint64]*RouteAttributes"]:::attr
-        
-        AttrA["*RouteAttributes<br/>(AS Path: 15169, 3356)<br/>RefCount: 4"]:::attr
-        AttrB["*RouteAttributes<br/>(AS Path: 15169, 1299)<br/>RefCount: 1"]:::attr
-        AttrC["*RouteAttributes<br/>(AS Path: 15169, 174)<br/>RefCount: 1"]:::attr
-        
-        AttrTable --- AttrA
-        AttrTable --- AttrB
-        AttrTable --- AttrC
-    end
-
-    %% Pointers from Path Map to Deduplicated Attributes
-    Path1 ==>|pointer| AttrA
-    Path2 ==>|pointer| AttrA
-    Path3 ==>|pointer| AttrB
-    Path4 ==>|pointer| AttrA
-    Path5 ==>|pointer| AttrC
-    Path6 ==>|pointer| AttrA
-```
-
-## Built With
-
-- [Go](https://golang.org/)
-
-## Authors
-
-- **Darren O'Connor**
+Darren O'Connor
 
 ## License
 
-This project is licensed under the Apache 2.0 License - see the [LICENSE](LICENSE) file for details
+Apache 2.0. See [LICENSE](LICENSE).
