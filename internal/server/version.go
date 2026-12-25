@@ -2,6 +2,7 @@ package server
 
 import (
 	"maps"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -13,9 +14,14 @@ const ownModulePrefix = "github.com/mellowdrifter/"
 // -ldflags "-X github.com/mellowdrifter/bgpwatch/internal/server.BuildVersion=vX.Y.Z"
 var BuildVersion string
 
+// BuildCommit can be overridden at link time via:
+// -ldflags "-X github.com/mellowdrifter/bgpwatch/internal/server.BuildCommit=<sha>"
+var BuildCommit string
+
 var (
 	buildVersionsOnce sync.Once
 	cachedVersion     string
+	cachedCommit      string
 	cachedModules     map[string]string
 )
 
@@ -73,6 +79,28 @@ func runningBuildVersions() (string, map[string]string) {
 	buildVersionsOnce.Do(func() {
 		bi, _ := debug.ReadBuildInfo()
 		cachedVersion, cachedModules = extractBuildVersions(bi, BuildVersion)
+		cachedCommit = BuildCommit
+		if cachedCommit == "" && bi != nil {
+			for _, s := range bi.Settings {
+				if s.Key == "vcs.revision" && s.Value != "" {
+					if len(s.Value) > 7 {
+						cachedCommit = s.Value[:7]
+					} else {
+						cachedCommit = s.Value
+					}
+					break
+				}
+			}
+		}
+		if cachedCommit == "" {
+			cachedCommit = "unknown"
+		}
 	})
 	return cachedVersion, maps.Clone(cachedModules)
+}
+
+// BuildInfo returns the running service version, short commit SHA, and Go runtime version.
+func BuildInfo() (version, commit, goVersion string) {
+	version, _ = runningBuildVersions()
+	return version, cachedCommit, runtime.Version()
 }

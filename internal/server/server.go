@@ -32,9 +32,10 @@ type Server struct {
 	v6AttrTable   *routing_table.AttrTable
 	sampler       *procstats.Sampler
 	Conf          Config
-	grManager     GracefulRestartManager
-	grpcServer    *grpc.Server
-	peerStats     map[string]*persistentPeerStats
+	grManager      GracefulRestartManager
+	grpcServer     *grpc.Server
+	metricsSrv     *metricsServer
+	peerStats      map[string]*persistentPeerStats
 	cleanupPending atomic.Bool
 }
 
@@ -48,6 +49,7 @@ type Config struct {
 	Port              int
 	GrpcPort          int
 	HttpPort          int
+	MetricsAddr       string
 	Logfile           string
 	Eor               bool
 	Quiet             bool
@@ -78,6 +80,7 @@ func New(conf Config) *Server {
 func (s *Server) Start() {
 	s.listen(s.Conf)
 	go s.clean()
+	s.startMetricsServer()
 	s.grpcServer = s.startGRPC(s.Conf.GrpcPort)
 
 	for {
@@ -105,6 +108,11 @@ func (s *Server) Stop() {
 	}
 	if s.grpcServer != nil {
 		s.grpcServer.Stop()
+	}
+	if s.metricsSrv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = s.metricsSrv.shutdown(ctx)
+		cancel()
 	}
 
 	for _, p := range s.peers {
