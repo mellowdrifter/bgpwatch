@@ -229,3 +229,52 @@ func TestStopDoesNotDeadlockWithMetricsScrape(t *testing.T) {
 		t.Fatalf("GET /metrics: %v", err)
 	}
 }
+
+func TestCollectMetricsSnapshotConcurrentRIBSwap(t *testing.T) {
+	srv := New(Config{
+		PeersConfig: map[string]PeerConfig{
+			"192.0.2.1": {IP: "192.0.2.1", Name: "bgp1"},
+			"192.0.2.2": {IP: "192.0.2.2", Name: "bgp2"},
+		},
+	})
+	p := &peer{ip: "192.0.2.1"}
+	p.status.Store(uint32(StatusEstablished))
+	srv.peers = []*peer{p}
+	srv.peerStats["192.0.2.1"] = &persistentPeerStats{flaps: 3}
+	srv.peerStats["192.0.2.2"] = &persistentPeerStats{flaps: 5}
+	v4 := routing_table.NewIPv4Rib(srv.v4AttrTable)
+	v6 := routing_table.NewIPv6Rib(srv.v6AttrTable)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 200; i++ {
+			srv.mutex.Lock()
+			p.mutex.Lock()
+			if i%2 == 0 {
+				p.v4rib = v4
+				p.v6rib = v6
+			} else {
+				p.v4rib = nil
+				p.v6rib = nil
+			}
+			srv.peerStats["192.0.2.1"].flaps++
+			p.mutex.Unlock()
+			srv.mutex.Unlock()
+		}
+	}()
+
+	for i := 0; i < 200; i++ {
+		snap := srv.collectMetricsSnapshot()
+		if len(snap.peers) != 1 || !snap.peers[0].established {
+			t.Fatalf("unexpected peers snapshot: %+v", snap.peers)
+		}
+		if snap.flapsByIP["192.0.2.2"] != 5 {
+			t.Fatalf("expected absent peer flaps=5, got %d", snap.flapsByIP["192.0.2.2"])
+		}
+		if snap.ipv4AttrDedup == nil || snap.ipv6AttrDedup == nil {
+			t.Fatalf("expected non-nil attr dedup stats")
+		}
+	}
+	<-done
+}

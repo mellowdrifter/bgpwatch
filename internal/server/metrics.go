@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	pb "github.com/mellowdrifter/bgpwatch/proto"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -192,39 +193,107 @@ func configuredPeerLabel(ip string, cfg PeerConfig, nameCount map[string]int) st
 	return name
 }
 
-func (c *bgpwatchCollector) Collect(ch chan<- prometheus.Metric) {
-	c.srv.mutex.RLock()
-	activeIPs := make(map[string]struct{}, len(c.srv.peers))
-	for _, p := range c.srv.peers {
-		activeIPs[p.ip] = struct{}{}
-	}
-	flapsByIP := make(map[string]uint32, len(c.srv.peerStats))
-	for ip, ps := range c.srv.peerStats {
+type peerMetricSnapshot struct {
+	name        string
+	established bool
+	prefixCount uint64
+	pathCount   uint64
+	ribRamBytes uint64
+	flaps       uint32
+}
+
+type metricsSnapshot struct {
+	peers         []peerMetricSnapshot
+	activeIPs     map[string]struct{}
+	flapsByIP     map[string]uint32
+	ipv4AttrDedup *pb.AttrDedupStats
+	ipv6AttrDedup *pb.AttrDedupStats
+}
+
+// collectMetricsSnapshot captures only the peer and attribute-table fields exported
+// to Prometheus, avoiding runtime.ReadMemStats() STW pauses, smaps sampling, and
+// build-version lookups on every scrape.
+func (s *Server) collectMetricsSnapshot() metricsSnapshot {
+	s.mutex.RLock()
+	peers := make([]*peer, len(s.peers))
+	copy(peers, s.peers)
+	flapsByIP := make(map[string]uint32, len(s.peerStats))
+	for ip, ps := range s.peerStats {
 		if ps != nil {
 			flapsByIP[ip] = ps.flaps
 		}
 	}
-	c.srv.mutex.RUnlock()
+	s.mutex.RUnlock()
 
-	stats := c.srv.collectStats()
-	if stats == nil {
-		return
+	snap := metricsSnapshot{
+		peers:     make([]peerMetricSnapshot, 0, len(peers)),
+		activeIPs: make(map[string]struct{}, len(peers)),
+		flapsByIP: flapsByIP,
 	}
 
+	var totalV4Paths, totalV6Paths uint64
+	for _, p := range peers {
+		p.mutex.RLock()
+		v4rib, v6rib := p.v4rib, p.v6rib
+		peerName := s.getPeerName(p)
+		statusVal := PeerStatus(p.status.Load())
+		peerIP := p.ip
+		p.mutex.RUnlock()
+
+		snap.activeIPs[peerIP] = struct{}{}
+
+		var peerRam, pfxCount, pathCount uint64
+		if v4rib != nil {
+			pmem := v4rib.MemoryUsage()
+			peerRam += pmem.RoutingTablesEffective + pmem.RoutingTablesOverhead
+			pfxCount += uint64(v4rib.Count())
+			v4Paths := uint64(v4rib.PathCount())
+			pathCount += v4Paths
+			totalV4Paths += v4Paths
+		}
+		if v6rib != nil {
+			pmem := v6rib.MemoryUsage()
+			peerRam += pmem.RoutingTablesEffective + pmem.RoutingTablesOverhead
+			pfxCount += uint64(v6rib.Count())
+			v6Paths := uint64(v6rib.PathCount())
+			pathCount += v6Paths
+			totalV6Paths += v6Paths
+		}
+
+		snap.peers = append(snap.peers, peerMetricSnapshot{
+			name:        peerName,
+			established: statusVal == StatusEstablished,
+			prefixCount: pfxCount,
+			pathCount:   pathCount,
+			ribRamBytes: peerRam,
+			flaps:       flapsByIP[peerIP],
+		})
+	}
+
+	v4Unique, v4AttrEff, _ := attrTableMemBytes(s.v4AttrTable)
+	v6Unique, v6AttrEff, _ := attrTableMemBytes(s.v6AttrTable)
+	snap.ipv4AttrDedup = buildAttrDedupStats(totalV4Paths, v4Unique, v4AttrEff)
+	snap.ipv6AttrDedup = buildAttrDedupStats(totalV6Paths, v6Unique, v6AttrEff)
+	return snap
+}
+
+func (c *bgpwatchCollector) Collect(ch chan<- prometheus.Metric) {
+	snap := c.srv.collectMetricsSnapshot()
+
 	var est float64
-	emitted := make(map[string]struct{}, len(stats.PeerStats)+len(c.srv.Conf.PeersConfig))
-	for name, ps := range stats.PeerStats {
+	emitted := make(map[string]struct{}, len(snap.peers)+len(c.srv.Conf.PeersConfig))
+	for _, ps := range snap.peers {
 		var up float64
-		if ps.State == StatusEstablished.String() {
+		if ps.established {
 			up = 1
 			est++
 		}
-		emitted[name] = struct{}{}
-		ch <- prometheus.MustNewConstMetric(c.peerUp, prometheus.GaugeValue, up, name)
-		ch <- prometheus.MustNewConstMetric(c.peerPrefixes, prometheus.GaugeValue, float64(ps.PrefixCount), name)
-		ch <- prometheus.MustNewConstMetric(c.peerPaths, prometheus.GaugeValue, float64(ps.PathCount), name)
-		ch <- prometheus.MustNewConstMetric(c.peerRibBytes, prometheus.GaugeValue, float64(ps.RibRamBytes), name)
-		ch <- prometheus.MustNewConstMetric(c.peerFlaps, prometheus.CounterValue, float64(ps.Flaps), name)
+		emitted[ps.name] = struct{}{}
+		ch <- prometheus.MustNewConstMetric(c.peerUp, prometheus.GaugeValue, up, ps.name)
+		ch <- prometheus.MustNewConstMetric(c.peerPrefixes, prometheus.GaugeValue, float64(ps.prefixCount), ps.name)
+		ch <- prometheus.MustNewConstMetric(c.peerPaths, prometheus.GaugeValue, float64(ps.pathCount), ps.name)
+		ch <- prometheus.MustNewConstMetric(c.peerRibBytes, prometheus.GaugeValue, float64(ps.ribRamBytes), ps.name)
+		ch <- prometheus.MustNewConstMetric(c.peerFlaps, prometheus.CounterValue, float64(ps.flaps), ps.name)
 	}
 
 	if len(c.srv.Conf.PeersConfig) > 0 {
@@ -237,7 +306,7 @@ func (c *bgpwatchCollector) Collect(ch chan<- prometheus.Metric) {
 			nameCount[base]++
 		}
 		for ip, cfg := range c.srv.Conf.PeersConfig {
-			if _, ok := activeIPs[ip]; ok {
+			if _, ok := snap.activeIPs[ip]; ok {
 				continue
 			}
 			label := configuredPeerLabel(ip, cfg, nameCount)
@@ -249,18 +318,18 @@ func (c *bgpwatchCollector) Collect(ch chan<- prometheus.Metric) {
 			ch <- prometheus.MustNewConstMetric(c.peerPrefixes, prometheus.GaugeValue, 0, label)
 			ch <- prometheus.MustNewConstMetric(c.peerPaths, prometheus.GaugeValue, 0, label)
 			ch <- prometheus.MustNewConstMetric(c.peerRibBytes, prometheus.GaugeValue, 0, label)
-			ch <- prometheus.MustNewConstMetric(c.peerFlaps, prometheus.CounterValue, float64(flapsByIP[ip]), label)
+			ch <- prometheus.MustNewConstMetric(c.peerFlaps, prometheus.CounterValue, float64(snap.flapsByIP[ip]), label)
 		}
 	}
 
 	ch <- prometheus.MustNewConstMetric(c.peersEstablished, prometheus.GaugeValue, est)
 
-	if v4 := stats.Ipv4AttrDedup; v4 != nil {
+	if v4 := snap.ipv4AttrDedup; v4 != nil {
 		ch <- prometheus.MustNewConstMetric(c.attrTableUnique, prometheus.GaugeValue, float64(v4.UniqueAttributes), "ipv4")
 		ch <- prometheus.MustNewConstMetric(c.attrTableBytes, prometheus.GaugeValue, float64(v4.StoredBytes), "ipv4")
 		ch <- prometheus.MustNewConstMetric(c.attrTableDedup, prometheus.GaugeValue, v4.DedupRatio, "ipv4")
 	}
-	if v6 := stats.Ipv6AttrDedup; v6 != nil {
+	if v6 := snap.ipv6AttrDedup; v6 != nil {
 		ch <- prometheus.MustNewConstMetric(c.attrTableUnique, prometheus.GaugeValue, float64(v6.UniqueAttributes), "ipv6")
 		ch <- prometheus.MustNewConstMetric(c.attrTableBytes, prometheus.GaugeValue, float64(v6.StoredBytes), "ipv6")
 		ch <- prometheus.MustNewConstMetric(c.attrTableDedup, prometheus.GaugeValue, v6.DedupRatio, "ipv6")
