@@ -159,63 +159,65 @@ func (s *Server) collectStats() *pb.SystemStatsResponse {
 	var totalV4Paths, totalV6Paths uint64
 	peerStats := make(map[string]*pb.PeerStats)
 	for _, p := range peers {
+		p.mutex.RLock()
+		v4rib, v6rib := p.v4rib, p.v6rib
+		var duration uint64
+		if !p.establishedTime.IsZero() {
+			duration = uint64(time.Since(p.establishedTime).Seconds())
+		}
+		peerName := s.getPeerName(p)
+		statusVal := PeerStatus(p.status.Load())
+		stats := &pb.PeerStats{
+			EstablishedDurationSeconds: duration,
+			TotalAdvertisements:        p.updates,
+			TotalWithdrawals:           p.withdraws,
+			AddPath:                    len(p.param.AddPath) > 0,
+			GracefulRestart:            p.param.GracefulRestart,
+			Ipv4Eor:                    p.v4eor,
+			Ipv6Eor:                    p.v6eor,
+			Name:                       peerName,
+			GrActive:                   statusVal != StatusEstablished,
+			MsgRecv:                    p.msgRecv,
+			InUpdates:                  p.inUpdates,
+			State:                      statusVal.String(),
+		}
+		peerIP := p.ip
+		p.mutex.RUnlock()
+
 		var peerRam uint64
 		var attrCount, pfxCount, pathCount uint64
-		if p.v4rib != nil {
-			pmem := p.v4rib.MemoryUsage()
+		if v4rib != nil {
+			pmem := v4rib.MemoryUsage()
 			peerRam += pmem.RoutingTablesEffective + pmem.RoutingTablesOverhead
-			attrCount += uint64(p.v4rib.AttributeCount())
-			pfxCount += uint64(p.v4rib.Count())
-			v4Paths := uint64(p.v4rib.PathCount())
+			attrCount += uint64(v4rib.AttributeCount())
+			pfxCount += uint64(v4rib.Count())
+			v4Paths := uint64(v4rib.PathCount())
 			pathCount += v4Paths
 			totalV4Paths += v4Paths
 		}
-		if p.v6rib != nil {
-			pmem := p.v6rib.MemoryUsage()
+		if v6rib != nil {
+			pmem := v6rib.MemoryUsage()
 			peerRam += pmem.RoutingTablesEffective + pmem.RoutingTablesOverhead
-			attrCount += uint64(p.v6rib.AttributeCount())
-			pfxCount += uint64(p.v6rib.Count())
-			v6Paths := uint64(p.v6rib.PathCount())
+			attrCount += uint64(v6rib.AttributeCount())
+			pfxCount += uint64(v6rib.Count())
+			v6Paths := uint64(v6rib.PathCount())
 			pathCount += v6Paths
 			totalV6Paths += v6Paths
 		}
 
 		totalPeerRam += peerRam
-
-		p.mutex.RLock()
-		var duration uint64
-		if !p.establishedTime.IsZero() {
-			duration = uint64(time.Since(p.establishedTime).Seconds())
-		}
-
-		peerName := s.getPeerName(p)
-		stats := &pb.PeerStats{
-			EstablishedDurationSeconds: duration,
-			TotalAdvertisements:        p.updates,
-			TotalWithdrawals:           p.withdraws,
-			RibRamBytes:                peerRam,
-			AddPath:                    len(p.param.AddPath) > 0,
-			UniqueAttributes:           attrCount,
-			GracefulRestart:            p.param.GracefulRestart,
-			Ipv4Eor:                    p.v4eor,
-			Ipv6Eor:                    p.v6eor,
-			Name:                       peerName,
-			GrActive:                   PeerStatus(p.status.Load()) != StatusEstablished,
-			MsgRecv:                    p.msgRecv,
-			InUpdates:                  p.inUpdates,
-			State:                      PeerStatus(p.status.Load()).String(),
-			PrefixCount:                pfxCount,
-			PathCount:                  pathCount,
-		}
+		stats.RibRamBytes = peerRam
+		stats.UniqueAttributes = attrCount
+		stats.PrefixCount = pfxCount
+		stats.PathCount = pathCount
 
 		// Read persistent stats from snapshot taken under s.mutex (avoids p.mutex -> s.mutex deadlock).
-		if ps, ok := peerStatsSnap[p.ip]; ok {
+		if ps, ok := peerStatsSnap[peerIP]; ok {
 			stats.Flaps = ps.flaps
 			stats.LastNotification = ps.lastNotification
 		}
 
 		peerStats[peerName] = stats
-		p.mutex.RUnlock()
 	}
 
 	ps := s.sampler.Get()

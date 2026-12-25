@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mellowdrifter/routing_table"
 )
 
 func TestBgpwatchMetricsEndpoint(t *testing.T) {
@@ -87,4 +89,33 @@ func TestCollectStatsNoABBADeadlock(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("deadlock detected between collectStats() and s.mutex->p.mutex lock order")
 	}
+}
+
+func TestCollectStatsConcurrentRIBSwap(t *testing.T) {
+	srv := New(Config{})
+	p := &peer{ip: "192.0.2.2"}
+	srv.peers = []*peer{p}
+	v4 := routing_table.NewIPv4Rib(srv.v4AttrTable)
+	v6 := routing_table.NewIPv6Rib(srv.v6AttrTable)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 200; i++ {
+			p.mutex.Lock()
+			if i%2 == 0 {
+				p.v4rib = v4
+				p.v6rib = v6
+			} else {
+				p.v4rib = nil
+				p.v6rib = nil
+			}
+			p.mutex.Unlock()
+		}
+	}()
+
+	for i := 0; i < 200; i++ {
+		_ = srv.collectStats()
+	}
+	<-done
 }
