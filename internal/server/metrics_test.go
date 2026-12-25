@@ -119,3 +119,54 @@ func TestCollectStatsConcurrentRIBSwap(t *testing.T) {
 	}
 	<-done
 }
+
+func TestBgpwatchMetricsEmitsDownForConfiguredAbsentPeers(t *testing.T) {
+	srv := New(Config{
+		PeersConfig: map[string]PeerConfig{
+			"192.0.2.1":   {IP: "192.0.2.1", Name: "bgp1"},
+			"2001:db8::1": {IP: "2001:db8::1", Name: "bgp1"},
+			"192.0.2.3":   {IP: "192.0.2.3", Name: "bgp3"},
+		},
+	})
+	p := &peer{ip: "192.0.2.1", v4rib: routing_table.NewIPv4Rib(srv.v4AttrTable)}
+	p.status.Store(uint32(StatusEstablished))
+	srv.peers = []*peer{p}
+	srv.peerStats["2001:db8::1"] = &persistentPeerStats{flaps: 2}
+
+	ms, err := newMetricsServer("127.0.0.1:0", srv)
+	if err != nil {
+		t.Fatalf("newMetricsServer: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = ms.shutdown(ctx)
+	}()
+
+	resp, err := http.Get("http://" + ms.listener.Addr().String() + "/metrics")
+	if err != nil {
+		t.Fatalf("GET /metrics: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from /metrics, got %d", resp.StatusCode)
+	}
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read /metrics body: %v", err)
+	}
+	body := string(b)
+
+	want := []string{
+		`bgpwatch_peers_established 1`,
+		`bgpwatch_peer_up{peer="bgp1-v4"} 1`,
+		`bgpwatch_peer_up{peer="bgp1-v6"} 0`,
+		`bgpwatch_peer_flaps_total{peer="bgp1-v6"} 2`,
+		`bgpwatch_peer_up{peer="bgp3"} 0`,
+	}
+	for _, s := range want {
+		if !strings.Contains(body, s) {
+			t.Errorf("expected /metrics output to contain %q\nbody:\n%s", s, body)
+		}
+	}
+}

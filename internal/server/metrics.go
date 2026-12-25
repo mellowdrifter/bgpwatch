@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -173,25 +174,85 @@ func (c *bgpwatchCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.attrTableDedup
 }
 
+func configuredPeerLabel(ip string, cfg PeerConfig, nameCount map[string]int) string {
+	name := cfg.Name
+	if name == "" {
+		name = anonymizePeer(ip)
+	}
+	if nameCount[name] > 1 {
+		if addr, err := netip.ParseAddr(ip); err == nil {
+			if addr.Is4() {
+				return name + "-v4"
+			}
+			if addr.Is6() {
+				return name + "-v6"
+			}
+		}
+	}
+	return name
+}
+
 func (c *bgpwatchCollector) Collect(ch chan<- prometheus.Metric) {
+	c.srv.mutex.RLock()
+	activeIPs := make(map[string]struct{}, len(c.srv.peers))
+	for _, p := range c.srv.peers {
+		activeIPs[p.ip] = struct{}{}
+	}
+	flapsByIP := make(map[string]uint32, len(c.srv.peerStats))
+	for ip, ps := range c.srv.peerStats {
+		if ps != nil {
+			flapsByIP[ip] = ps.flaps
+		}
+	}
+	c.srv.mutex.RUnlock()
+
 	stats := c.srv.collectStats()
 	if stats == nil {
 		return
 	}
 
 	var est float64
+	emitted := make(map[string]struct{}, len(stats.PeerStats)+len(c.srv.Conf.PeersConfig))
 	for name, ps := range stats.PeerStats {
 		var up float64
 		if ps.State == StatusEstablished.String() {
 			up = 1
 			est++
 		}
+		emitted[name] = struct{}{}
 		ch <- prometheus.MustNewConstMetric(c.peerUp, prometheus.GaugeValue, up, name)
 		ch <- prometheus.MustNewConstMetric(c.peerPrefixes, prometheus.GaugeValue, float64(ps.PrefixCount), name)
 		ch <- prometheus.MustNewConstMetric(c.peerPaths, prometheus.GaugeValue, float64(ps.PathCount), name)
 		ch <- prometheus.MustNewConstMetric(c.peerRibBytes, prometheus.GaugeValue, float64(ps.RibRamBytes), name)
 		ch <- prometheus.MustNewConstMetric(c.peerFlaps, prometheus.CounterValue, float64(ps.Flaps), name)
 	}
+
+	if len(c.srv.Conf.PeersConfig) > 0 {
+		nameCount := make(map[string]int, len(c.srv.Conf.PeersConfig))
+		for ip, cfg := range c.srv.Conf.PeersConfig {
+			base := cfg.Name
+			if base == "" {
+				base = anonymizePeer(ip)
+			}
+			nameCount[base]++
+		}
+		for ip, cfg := range c.srv.Conf.PeersConfig {
+			if _, ok := activeIPs[ip]; ok {
+				continue
+			}
+			label := configuredPeerLabel(ip, cfg, nameCount)
+			if _, dup := emitted[label]; dup {
+				continue
+			}
+			emitted[label] = struct{}{}
+			ch <- prometheus.MustNewConstMetric(c.peerUp, prometheus.GaugeValue, 0, label)
+			ch <- prometheus.MustNewConstMetric(c.peerPrefixes, prometheus.GaugeValue, 0, label)
+			ch <- prometheus.MustNewConstMetric(c.peerPaths, prometheus.GaugeValue, 0, label)
+			ch <- prometheus.MustNewConstMetric(c.peerRibBytes, prometheus.GaugeValue, 0, label)
+			ch <- prometheus.MustNewConstMetric(c.peerFlaps, prometheus.CounterValue, float64(flapsByIP[ip]), label)
+		}
+	}
+
 	ch <- prometheus.MustNewConstMetric(c.peersEstablished, prometheus.GaugeValue, est)
 
 	if v4 := stats.Ipv4AttrDedup; v4 != nil {
