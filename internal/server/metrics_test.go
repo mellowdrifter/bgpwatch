@@ -55,3 +55,36 @@ func TestBgpwatchMetricsEndpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestCollectStatsNoABBADeadlock(t *testing.T) {
+	srv := New(Config{})
+	p := &peer{ip: "192.0.2.1"}
+	srv.peers = []*peer{p}
+	srv.peerStats[p.ip] = &persistentPeerStats{flaps: 1}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		errCh := make(chan struct{})
+		go func() {
+			for i := 0; i < 300; i++ {
+				srv.mutex.Lock()
+				p.mutex.Lock()
+				srv.peerStats[p.ip].flaps++
+				p.mutex.Unlock()
+				srv.mutex.Unlock()
+			}
+			close(errCh)
+		}()
+		for i := 0; i < 300; i++ {
+			_ = srv.collectStats()
+		}
+		<-errCh
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("deadlock detected between collectStats() and s.mutex->p.mutex lock order")
+	}
+}

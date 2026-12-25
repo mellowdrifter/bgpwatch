@@ -147,6 +147,12 @@ func (s *Server) collectStats() *pb.SystemStatsResponse {
 	s.mutex.RLock()
 	peers := make([]*peer, len(s.peers))
 	copy(peers, s.peers)
+	peerStatsSnap := make(map[string]persistentPeerStats, len(s.peerStats))
+	for ip, ps := range s.peerStats {
+		if ps != nil {
+			peerStatsSnap[ip] = *ps
+		}
+	}
 	s.mutex.RUnlock()
 
 	var totalPeerRam uint64
@@ -202,13 +208,11 @@ func (s *Server) collectStats() *pb.SystemStatsResponse {
 			PathCount:                  pathCount,
 		}
 
-		// Add persistent stats
-		s.mutex.RLock()
-		if ps, ok := s.peerStats[p.ip]; ok {
+		// Read persistent stats from snapshot taken under s.mutex (avoids p.mutex -> s.mutex deadlock).
+		if ps, ok := peerStatsSnap[p.ip]; ok {
 			stats.Flaps = ps.flaps
 			stats.LastNotification = ps.lastNotification
 		}
-		s.mutex.RUnlock()
 
 		peerStats[peerName] = stats
 		p.mutex.RUnlock()
