@@ -3,12 +3,14 @@ package server
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mellowdrifter/routing_table"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 func TestBgpwatchMetricsEndpoint(t *testing.T) {
@@ -168,5 +170,62 @@ func TestBgpwatchMetricsEmitsDownForConfiguredAbsentPeers(t *testing.T) {
 		if !strings.Contains(body, s) {
 			t.Errorf("expected /metrics output to contain %q\nbody:\n%s", s, body)
 		}
+	}
+}
+
+func TestStopDoesNotDeadlockWithMetricsScrape(t *testing.T) {
+	srv := New(Config{})
+	reg := newMetricsRegistry(srv)
+	metricsHandler := promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		metricsHandler.ServeHTTP(w, r)
+	})
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
+	httpSrv := &http.Server{Handler: mux}
+	go func() {
+		_ = httpSrv.Serve(ln)
+	}()
+	srv.metricsSrv = &metricsServer{httpServer: httpSrv, listener: ln}
+
+	reqErr := make(chan error, 1)
+	go func() {
+		resp, err := http.Get("http://" + ln.Addr().String() + "/metrics")
+		if err != nil {
+			reqErr <- err
+			return
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		reqErr <- nil
+	}()
+
+	<-started
+	stopDone := make(chan struct{})
+	go func() {
+		srv.Stop()
+		close(stopDone)
+	}()
+
+	// Allow Stop() to enter ms.shutdown() before releasing the in-flight scrape.
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+
+	select {
+	case <-stopDone:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("Server.Stop() timed out waiting on in-flight /metrics scrape")
+	}
+	if err := <-reqErr; err != nil {
+		t.Fatalf("GET /metrics: %v", err)
 	}
 }

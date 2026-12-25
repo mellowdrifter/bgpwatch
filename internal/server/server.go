@@ -101,19 +101,14 @@ func (s *Server) Start() {
 
 func (s *Server) Stop() {
 	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
 	if s.listener != nil {
 		s.listener.Close()
 	}
 	if s.grpcServer != nil {
 		s.grpcServer.Stop()
 	}
-	if s.metricsSrv != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = s.metricsSrv.shutdown(ctx)
-		cancel()
-	}
+	ms := s.metricsSrv
+	s.metricsSrv = nil
 
 	for _, p := range s.peers {
 		if p.conn != nil {
@@ -121,6 +116,13 @@ func (s *Server) Stop() {
 		}
 	}
 	s.peers = nil
+	s.mutex.Unlock()
+
+	if ms != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = ms.shutdown(ctx)
+		cancel()
+	}
 }
 
 // GetRid converts the string RID to actual BGPID.
